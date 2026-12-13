@@ -8,21 +8,62 @@ cliente = Client(
 
 # CONTEXT TYPES
 types = ["programação", "estudos", "conversa_atual", "outro"]
-type_chosed = []
 
+
+# QWEN TOOLS
+tools = [
+    {
+        "type": "function",
+        "function": {
+            "name": "verify_db",
+            "description": """
+                Consulta o banco de dados SQLite do agente.
+                Utilize quando a pergunta do usuario tem haver com recuperar mensagem, conhecimentos ou informações
+                """,
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": types,
+                            "description": "tipo da mensagem a pesquisar, um dos tipos do system prompt."
+                        },
+                        "context": {
+                            "type": "string",
+
+                            "description": "UMA palavra-chave curta do assunto pesquisado (ex: python). Não use frases."
+                        }
+                    },
+                    "required": ["type", "context"]
+
+                }
+        }
+    }
+]
+
+# SYSTEM PROMPT
 model_message = [
     {
         "role": "system",
         "content": f"""
-                    Responda as perguntas de uma maneira curta.
+                    Responda as perguntas de forma curta
                     Classifique o tipo de conversa baseado nestes na variavel types: {types}.
                     Se usar o 'outro', sugira um nome curto para o tipo. Senão, deixe a sugestão vazia.
-                    Responda as classificações utilizando JSON estrutrado, conforme este abaixo:
+                    escreva as respostas utilizando JSON estrutrado, conforme este abaixo:
 
+                        "resposta": "{'resposta qwen'}"    
+                    
                         "tipo": "{'tipo escolhido'}",
-                        (se o tipo escolhido for "outro")
 
                         "tipo_outro": "{'sugestão escolhida'}"
+                        (se o tipo é a opção outro).
+
+                    REGRAS PARA UTILIZAR UMA TOOL:
+                    1. Antes de responder, analise se precisa utilizar alguma ferramenta.
+                    2. Se precisar de informações armazenadas no banco de dados, utilize o verify_db.
+                    3. Não invente informações que podem ser recuperadas através das ferramentas, se não souber mesmo utilizando as ferramentas apenas fale: eu não sei.
+                    4. Após receber um resultado de uma ferramenta, analise as informações e formula sua resposta e analise-a 3 vezes para ver se as informações está corretas.
+                    5. Não diga que executou uma ferramenta se ela não foi executada.
 
                     """
     }
@@ -31,28 +72,68 @@ model_message = [
 while True:
     user_question = input("user:/ ")
 
+    # FIX: check "sair" before building the messages (clearer order).
     if user_question == "sair":
         break
 
+    mensagens = model_message + [
+        {
+            "role": "user",
+            "content": user_question
+        }
+    ]
+
+
     resposta = cliente.chat(
         model="qwen4",
-        messages=model_message + [
-            {
-                "role": "user",
-                "content": user_question
-            }
-        ],
-        format="json"
+        messages=mensagens,
+        tools=tools
     )
-    # transforma resposta do qwem em json
+
+    if resposta.message.tool_calls:
+        mensagens.append(resposta.message)
+
+        for chamada in resposta.message.tool_calls:
+            nome = chamada.function.name
+            argumentos = chamada.function.arguments
+
+            print("ferramenta solicitada:", nome)
+            print("argumentos:", argumentos)
+
+            if nome == "verify_db":
+                resultado = db.verify_db(**argumentos)
+
+                mensagens.append({
+                    "role": "tool",
+                    "tool_name": nome,
+                    "content": json.dumps(resultado, ensure_ascii=False)
+                })
+
+
+        resposta = cliente.chat(
+            model="qwen4",
+            messages=mensagens,
+            format="json"
+        )
+
+    # transforma resposta do qwen em json
     conteudo = resposta.message.content
 
-    dados = json.loads(conteudo)
+    try:
+        dados = json.loads(conteudo)
+    except json.JSONDecodeError:
+        mensagens.append({"role": "assistant", "content": conteudo})
+        mensagens.append({"role": "user", "content": "Reescreva sua resposta anterior no formato JSON pedido."})
+        resposta = cliente.chat(model="qwen4", messages=mensagens, format="json")
+        conteudo = resposta.message.content
+        dados = json.loads(conteudo)
 
-    tipo = dados["tipo"]
-    tipo_outro = dados["tipo_outro"]
+    tipo = dados.get("tipo")
+    resposta_qwen = dados.get("resposta")
+    tipo_outro = dados.get("tipo_outro")
 
-    if tipo == "outro":
-        print("tipo escolhido:", tipo_outro)
-    # db.Informations(user_question, "assistant", resposta.message.content)
-    print("Qwen:/", resposta.message.content)
+    if tipo_outro:
+        db.Informations(user_question, "assistant", resposta_qwen, tipo_outro)
+    else:
+        db.Informations(user_question, "assistant", resposta_qwen, tipo)
+    print("Qwen:/", conteudo)
