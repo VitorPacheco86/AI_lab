@@ -22,8 +22,7 @@ def Informations(user, role, qwen, type):
     con.commit()
 
 def verify_db(type, context):
-    # FIX: without % wildcards, LIKE only matches the exact text, so it almost never found anything.
-    # FIX: also search User_message, not just Qwen_answer, so the keyword can match either side of the conversation.
+
     cur.execute(
         "SELECT type, User_message, Qwen_answer FROM qwen_memory "
         "WHERE type LIKE ? AND (User_message LIKE ? OR Qwen_answer LIKE ?)",

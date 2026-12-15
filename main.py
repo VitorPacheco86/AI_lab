@@ -9,6 +9,13 @@ cliente = Client(
 # CONTEXT TYPES
 types = ["programação", "estudos", "conversa_atual", "outro"]
 
+# SHORT MEMORY
+memory = {
+          "user": None,
+          "user_date": None,
+          "qwen": None,
+          "qwen_date": None
+          }
 
 # QWEN TOOLS
 tools = [
@@ -42,8 +49,8 @@ tools = [
 ]
 
 # SYSTEM PROMPT
-model_message = [
-    {
+def system_prompt(): 
+    return [{
         "role": "system",
         "content": f"""
                     Responda as perguntas de forma curta
@@ -57,6 +64,10 @@ model_message = [
 
                         "tipo_outro": "{'sugestão escolhida'}"
                         (se o tipo é a opção outro).
+
+                    As mensagens entre você ASSISTENTE e o USUARIO estão salvos na sua memoria de curto prazo: {memory}.
+                    A cada nova pergunta do usuário sempre verifica se a {memory} está com conteudo, se tiver, acesse a memoria de curto prazo para entender a pergunta do USER palavras do genêro 'dela', 'isso' e 'aquilo'.
+                    caso o USUARIO falar algo que NÃO aparece na memoria de curto prazo (ex.: 'aquela vez que...', 'semana passada'), utilize a ferramenta 'verify_db' buscar na memoria antes de responder.
 
                     REGRAS PARA UTILIZAR UMA TOOL:
                     1. Antes de responder, analise se precisa utilizar alguma ferramenta.
@@ -72,11 +83,18 @@ model_message = [
 while True:
     user_question = input("user:/ ")
 
-    # FIX: check "sair" before building the messages (clearer order).
     if user_question == "sair":
         break
+    if user_question == "finalizado":
+        memory["user"] = "none"
+        memory["user_date"] = "none"
+        memory["qwen"] = "none"
+        memory["qwen_date"] = "none"
+        break
+        
+        
 
-    mensagens = model_message + [
+    mensagens = system_prompt() + [
         {
             "role": "user",
             "content": user_question
@@ -89,6 +107,19 @@ while True:
         messages=mensagens,
         tools=tools
     )
+    conteudo = resposta.message.content
+
+    # ACESSO A MEMORIA DE CURTO PRAZO
+    if conteudo:
+        memory["user"] = user_question
+
+        dados = json.loads(conteudo)
+        qwen_aswer = dados.pop("resposta", None)
+
+        memory["qwen"] = qwen_aswer
+
+        print(f"memoria: {memory}")
+
 
     if resposta.message.tool_calls:
         mensagens.append(resposta.message)
@@ -116,7 +147,6 @@ while True:
             format="json"
         )
 
-    # transforma resposta do qwen em json
     conteudo = resposta.message.content
 
     try:
